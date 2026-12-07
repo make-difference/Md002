@@ -349,6 +349,7 @@ function searchCustomer(context) {
         if (context === 'renew') {
             html += `
                 <button onclick="openRenewForm('${displayId}')" class="btn-primary" style="margin-bottom:5px;">🔄 تجديد الاشتراك والوجبات</button>
+                <button onclick="openEditModal('${displayId}')" class="btn-primary" style="margin-bottom:5px;">✏️ تعديل البيانات</button>
                 <button onclick="deleteCustomer('${displayId}')" class="btn-danger">🗑️ حذف العميل</button>
             </div>`;
         } else if (context === 'consume') {
@@ -385,7 +386,7 @@ function recordConsumption(id) {
     syncCustomerAtIndex(index, { meals: c.meals });
 }
 
-// --- 5. Full Page Renew Logic (صفحة التجديد الكاملة + واتساب) ---
+// --- 5. Full Page Renew & Edit Customer Logic (التجديد وتعديل البيانات + واتساب) ---
 function openRenewForm(id) {
     const c = customers.find(x => String(x.id).padStart(5, '0') === String(id));
     if (!c) return;
@@ -472,6 +473,51 @@ Https://maps.app.goo.gl/V9Bxgts76BFxKLVEA?g_st=ic
         nav('renew');
         document.getElementById('search-renew').value = String(c.id).padStart(5, '0');
         searchCustomer('renew');
+    });
+}
+
+function openEditModal(id) {
+    const c = customers.find(x => String(x.id).padStart(5, '0') === String(id));
+    if (!c) return;
+
+    document.getElementById('edit-cust-id').value = String(c.id).padStart(5, '0');
+    document.getElementById('edit-cust-name').value = c.name || '';
+    document.getElementById('edit-cust-phone').value = c.phone || '';
+    document.getElementById('edit-cust-type').value = c.type || '';
+
+    const modal = document.getElementById('edit-customer-modal');
+    if (modal) modal.style.display = 'flex';
+}
+
+function closeEditModal() {
+    const modal = document.getElementById('edit-customer-modal');
+    if (modal) modal.style.display = 'none';
+}
+
+function saveCustomerEdit(e) {
+    e.preventDefault();
+
+    const id = document.getElementById('edit-cust-id').value;
+    const index = customers.findIndex(x => String(x.id).padStart(5, '0') === String(id));
+    if (index === -1) return alert('لم يتم العثور على العميل');
+
+    const updatedName = document.getElementById('edit-cust-name').value.trim();
+    const updatedPhone = document.getElementById('edit-cust-phone').value.trim();
+    const updatedType = document.getElementById('edit-cust-type').value.trim();
+
+    customers[index].name = updatedName;
+    customers[index].phone = updatedPhone;
+    customers[index].type = updatedType;
+
+    saveLocalCache();
+    closeEditModal();
+    alert('تم تحديث بيانات المشترك بنجاح');
+    searchCustomer('renew');
+
+    syncCustomerAtIndex(index, {
+        name: updatedName,
+        phone: updatedPhone,
+        type: updatedType
     });
 }
 
