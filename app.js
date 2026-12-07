@@ -136,7 +136,8 @@ async function syncAllToCloud() {
         await fetch(CUSTOMERS_NODE_URL, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(customers)
+            body: JSON.stringify(customers),
+            keepalive: true
         });
     } catch (error) {
         console.log("فشلت المزامنة مع Firebase، سيتم المحاولة لاحقاً", error);
@@ -152,7 +153,8 @@ async function syncCustomerAtIndex(index, partialData = null) {
         await fetch(`${FIREBASE_DB_URL}/customers/${index}.json`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
+            body: JSON.stringify(payload),
+            keepalive: true
         });
     } catch (error) {
         console.log("فشلت مزامنة العميل مع Firebase، سيتم المحاولة لاحقاً", error);
