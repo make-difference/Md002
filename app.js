@@ -3,6 +3,9 @@ const FIREBASE_DB_URL = 'https://md-app1-default-rtdb.firebaseio.com';
 const CUSTOMERS_NODE_URL = `${FIREBASE_DB_URL}/customers.json`;
 const ROOT_DB_URL = `${FIREBASE_DB_URL}/.json`;
 
+const REGISTER_PIN = "2468";
+let isRegisterUnlocked = false;
+
 let customers = JSON.parse(localStorage.getItem('mtd_customers')) || [];
 let lastId = parseInt(localStorage.getItem('mtd_last_id')) || 0;
 
@@ -163,11 +166,11 @@ async function syncCustomerAtIndex(index, partialData = null) {
 
 async function loadDataFromCloud() {
     try {
-        let response = await fetch(CUSTOMERS_NODE_URL);
+        let response = await fetch(CUSTOMERS_NODE_URL, { cache: 'no-store' });
         let data = await response.json();
 
         if (!data) {
-            const rootRes = await fetch(ROOT_DB_URL);
+            const rootRes = await fetch(ROOT_DB_URL, { cache: 'no-store' });
             const rootData = await rootRes.json();
             if (rootData) {
                 data = rootData;
@@ -197,6 +200,15 @@ function generateId() {
 
 // --- 2. Navigation (التنقل بين الصفحات) ---
 function nav(pageId) {
+    if (pageId === 'register' && !isRegisterUnlocked) {
+        const enteredPin = prompt("أدخل الرقم السري لقسم تسجيل الاشتراكات الجديدة:");
+        if (enteredPin !== REGISTER_PIN) {
+            alert("الرقم السري غير صحيح!");
+            return;
+        }
+        isRegisterUnlocked = true;
+    }
+
     document.querySelectorAll('.page').forEach(p => p.style.display = 'none');
     
     if(pageId !== 'renew-form') {
@@ -221,6 +233,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const regIdField = document.getElementById('reg-id');
     if (regIdField) regIdField.value = String(lastId + 1).padStart(5, '0');
     loadDataFromCloud();
+});
+
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+        loadDataFromCloud();
+    }
 });
 
 // --- 3. Registration Logic (تسجيل عميل جديد + واتساب) ---
