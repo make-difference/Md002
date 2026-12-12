@@ -186,6 +186,13 @@ async function loadDataFromCloud() {
 
             const regIdField = document.getElementById('reg-id');
             if (regIdField) regIdField.value = String(lastId + 1).padStart(5, '0');
+
+            const consumeInput = document.getElementById('search-consume');
+            const consumePage = document.getElementById('page-consume');
+            if (consumeInput && consumeInput.value.trim() !== '' && consumePage && consumePage.style.display !== 'none') {
+                searchCustomer('consume');
+            }
+
             console.log("تمت المزامنة مع Firebase Realtime Database بنجاح");
         }
     } catch (error) {
@@ -212,7 +219,13 @@ function nav(pageId) {
     document.querySelectorAll('.page').forEach(p => p.style.display = 'none');
     
     if(pageId !== 'renew-form') {
-        document.querySelectorAll('.nav-links button').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.nav-links button').forEach(b => {
+            b.classList.remove('active');
+            const onclickAttr = b.getAttribute('onclick') || '';
+            if (onclickAttr.includes(`'${pageId}'`) || onclickAttr.includes(`"${pageId}"`)) {
+                b.classList.add('active');
+            }
+        });
     }
     
     const targetPage = document.getElementById('page-' + pageId);
@@ -232,6 +245,7 @@ function nav(pageId) {
 document.addEventListener('DOMContentLoaded', () => {
     const regIdField = document.getElementById('reg-id');
     if (regIdField) regIdField.value = String(lastId + 1).padStart(5, '0');
+    nav('consume');
     loadDataFromCloud();
 });
 
