@@ -62,7 +62,7 @@
                         <div class="input-group"><label>سناكس</label><input type="number" id="reg-snacks" min="0" value="0"></div>
                     </div>
 
-                    <h3>الماكروز والمدة</h3>
+                    <h3>تفاصيل الاشتراك والمدة</h3>
                     <div class="grid-2">
                         <div class="input-group"><label>وزن البروتين (جرام)</label><input type="number" id="reg-protein" min="0" required></div>
                         <div class="input-group"><label>وزن الكارب (جرام)</label><input type="number" id="reg-carb" min="0" required></div>
@@ -89,10 +89,28 @@
                         <label>رقم العميل</label>
                         <input type="text" id="rnw-id" readonly disabled>
                     </div>
-                    <div class="input-group"><label>اسم العميل</label><input type="text" id="rnw-name" readonly disabled></div>
+                    <div class="input-group"><label>اسم العميل</label><input type="text" id="rnw-name" required></div>
+                    <div class="input-group"><label>رقم الجوال</label><input type="tel" id="rnw-phone" placeholder="05XXXXXXXX" required></div>
                     <div class="input-group"><label>نوع الاشتراك</label><input type="text" id="rnw-type" required></div>
                     
-                    <h3>تحديث الوجبات للدورة الجديدة</h3>
+                    <div class="grid-2">
+                        <div class="input-group">
+                            <label>موقع عمل الاشتراك</label>
+                            <select id="rnw-branch">
+                                <option value="فرع الهيئة">فرع الهيئة</option>
+                                <option value="فرع البلد">فرع البلد</option>
+                            </select>
+                        </div>
+                        <div class="input-group">
+                            <label>التوصيل</label>
+                            <select id="rnw-delivery">
+                                <option value="لا">لا</option>
+                                <option value="نعم">نعم</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <h3>توزيع الوجبات</h3>
                     <div class="grid-2">
                         <div class="input-group"><label>فطور</label><input type="number" id="rnw-breakfast" min="0" value="0"></div>
                         <div class="input-group"><label>دجاج</label><input type="number" id="rnw-chicken" min="0" value="0"></div>
@@ -102,7 +120,7 @@
                         <div class="input-group"><label>سناكس</label><input type="number" id="rnw-snacks" min="0" value="0"></div>
                     </div>
 
-                    <h3>الماكروز والمدة الجديدة</h3>
+                    <h3>تفاصيل الاشتراك والمدة</h3>
                     <div class="grid-2">
                         <div class="input-group"><label>وزن البروتين (جرام)</label><input type="number" id="rnw-protein" min="0" required></div>
                         <div class="input-group"><label>وزن الكارب (جرام)</label><input type="number" id="rnw-carb" min="0" required></div>
