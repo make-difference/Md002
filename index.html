@@ -14,17 +14,17 @@
             <h2 class="brand" style="direction: ltr;">👋 WELCOME TO<br>MAKE DIFFERENCE</h2>
             
             <ul class="nav-links">
-                <li><button onclick="nav('register')" class="active">📝 تسجيل جديد</button></li>
-                <li><button onclick="nav('renew')">🔄 تجديد الاشتراك</button></li>
-                <li><button onclick="nav('consume')">🍽️ استهلاك الوجبات</button></li>
-                <li><button onclick="nav('tracking')">📊 متابعة الاشتراكات</button></li>
-                <li><button onclick="nav('settings')">⚙️ إدارة البيانات</button></li>
+                <li><button onclick="nav('consume', event)" class="active">🍽️ استهلاك الوجبات</button></li>
+                <li><button onclick="nav('register', event)">📝 تسجيل جديد</button></li>
+                <li><button onclick="nav('renew', event)">🔄 تجديد الاشتراك</button></li>
+                <li><button onclick="nav('tracking', event)">📊 متابعة الاشتراكات</button></li>
+                <li><button onclick="nav('settings', event)">⚙️ إدارة البيانات</button></li>
             </ul>
         </nav>
 
         <main class="content">
             
-            <section id="page-register" class="page active">
+            <section id="page-register" class="page" style="display:none;">
                 <h2>تسجيل عميل جديد</h2>
                 <form id="form-register">
                     <div class="input-group">
@@ -35,8 +35,26 @@
                     <div class="input-group"><label>رقم الجوال</label><input type="tel" id="reg-phone" placeholder="05XXXXXXXX" required></div>
                     <div class="input-group"><label>نوع الاشتراك</label><input type="text" id="reg-type" required></div>
                     
+                    <div class="grid-2">
+                        <div class="input-group">
+                            <label>موقع عمل الاشتراك</label>
+                            <select id="reg-branch">
+                                <option value="فرع الهيئة">فرع الهيئة</option>
+                                <option value="فرع البلد">فرع البلد</option>
+                            </select>
+                        </div>
+                        <div class="input-group">
+                            <label>التوصيل</label>
+                            <select id="reg-delivery">
+                                <option value="لا">لا</option>
+                                <option value="نعم">نعم</option>
+                            </select>
+                        </div>
+                    </div>
+                    
                     <h3>توزيع الوجبات</h3>
                     <div class="grid-2">
+                        <div class="input-group"><label>فطور</label><input type="number" id="reg-breakfast" min="0" value="0"></div>
                         <div class="input-group"><label>دجاج</label><input type="number" id="reg-chicken" min="0" value="0"></div>
                         <div class="input-group"><label>لحم</label><input type="number" id="reg-beef" min="0" value="0"></div>
                         <div class="input-group"><label>سمك</label><input type="number" id="reg-fish" min="0" value="0"></div>
@@ -58,8 +76,8 @@
             <section id="page-renew" class="page" style="display:none;">
                 <h2>بحث وتجديد الاشتراك</h2>
                 <div class="search-box">
-                    <input type="text" id="search-renew" placeholder="ابحث بالاسم، الرقم، أو الكود...">
-                    <button onclick="searchCustomer('renew')" class="btn-secondary">بحث</button>
+                    <input type="text" id="search-renew" placeholder="ابحث بالاسم، الرقم، أو الكود..." oninput="searchCustomer('renew')">
+                    <button type="button" onclick="searchCustomer('renew')" class="btn-secondary">بحث</button>
                 </div>
                 <div id="renew-results"></div>
             </section>
@@ -76,6 +94,7 @@
                     
                     <h3>تحديث الوجبات للدورة الجديدة</h3>
                     <div class="grid-2">
+                        <div class="input-group"><label>فطور</label><input type="number" id="rnw-breakfast" min="0" value="0"></div>
                         <div class="input-group"><label>دجاج</label><input type="number" id="rnw-chicken" min="0" value="0"></div>
                         <div class="input-group"><label>لحم</label><input type="number" id="rnw-beef" min="0" value="0"></div>
                         <div class="input-group"><label>سمك</label><input type="number" id="rnw-fish" min="0" value="0"></div>
@@ -97,11 +116,11 @@
                 </form>
             </section>
 
-            <section id="page-consume" class="page" style="display:none;">
+            <section id="page-consume" class="page active">
                 <h2>استهلاك الوجبات اليومية</h2>
                 <div class="search-box">
-                    <input type="text" id="search-consume" placeholder="ابحث بالاسم، الرقم، أو الكود...">
-                    <button onclick="searchCustomer('consume')" class="btn-secondary">بحث</button>
+                    <input type="text" id="search-consume" placeholder="ابحث بالاسم، الرقم، أو الكود..." oninput="searchCustomer('consume')">
+                    <button type="button" onclick="searchCustomer('consume')" class="btn-secondary">بحث</button>
                 </div>
                 <div id="consume-results"></div>
             </section>
@@ -109,12 +128,12 @@
             <section id="page-tracking" class="page" style="display:none;">
                 <h2>متابعة الاشتراكات</h2>
                 <div class="tabs">
-                    <button onclick="loadTracking('new')">جديد</button>
-                    <button onclick="loadTracking('expiring')">قارب على الانتهاء</button>
-                    <button onclick="loadTracking('expired')">منتهي</button>
+                    <button type="button" onclick="loadTracking('new')">جديد</button>
+                    <button type="button" onclick="loadTracking('expiring')">قارب على الانتهاء</button>
+                    <button type="button" onclick="loadTracking('expired')">منتهي</button>
                 </div>
                 <div id="tracking-content"></div>
-                <button onclick="exportTracking()" class="btn-primary" style="margin-top: 1rem;">تصدير القائمة المعروضة (CSV)</button>
+                <button type="button" onclick="exportTracking()" class="btn-primary" style="margin-top: 1rem;">تصدير القائمة المعروضة (CSV)</button>
             </section>
 
             <section id="page-settings" class="page" style="display:none;">
@@ -122,12 +141,12 @@
                 <div class="card">
                     <h3>تصدير البيانات</h3>
                     <p>قم بتحميل نسخة احتياطية من جميع بيانات العملاء.</p>
-                    <button onclick="exportAllData()" class="btn-primary">تصدير جميع البيانات (JSON)</button>
+                    <button type="button" onclick="exportAllData()" class="btn-primary">تصدير جميع البيانات (JSON)</button>
                 </div>
                 <div class="card" style="margin-top: 1rem;">
                     <h3>استيراد البيانات</h3>
                     <input type="file" id="import-file" accept=".json">
-                    <button onclick="importData()" class="btn-secondary" style="margin-top: 10px;">استيراد الملف</button>
+                    <button type="button" onclick="importData()" class="btn-secondary" style="margin-top: 10px;">استيراد الملف</button>
                 </div>
             </section>
 
