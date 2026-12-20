@@ -144,15 +144,22 @@ async function syncAllToCloud() {
     saveLocalCache();
     isSyncing = true;
     try {
-        await fetch(CUSTOMERS_NODE_URL, {
+        const response = await fetch(CUSTOMERS_NODE_URL, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(customers),
             cache: 'no-store',
             keepalive: true
         });
+        if (!response.ok) {
+            const errText = await response.text();
+            console.log("فشل الحفظ في Firebase:", response.status, errText);
+            return false;
+        }
+        return true;
     } catch (error) {
-        console.log("فشلت المزامنة مع Firebase", error);
+        console.log("فشلت المزامنة مع Firebase:", error);
+        return false;
     } finally {
         isSyncing = false;
     }
@@ -160,30 +167,41 @@ async function syncAllToCloud() {
 
 async function syncCustomerAtIndex(index, partialData = null) {
     saveLocalCache();
-    if (index < 0 || !customers[index]) return;
+    if (index < 0 || !customers[index]) return false;
     isSyncing = true;
     try {
-        await fetch(`${FIREBASE_DB_URL}/customers/${index}.json`, {
+        const response = await fetch(`${FIREBASE_DB_URL}/customers/${index}.json`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(partialData || customers[index]),
             cache: 'no-store',
             keepalive: true
         });
+        if (!response.ok) {
+            const errText = await response.text();
+            console.log("فشلت مزامنة العميل مع Firebase:", response.status, errText);
+            return false;
+        }
+        return true;
     } catch (error) {
-        console.log("فشلت مزامنة العميل مع Firebase", error);
+        console.log("فشلت مزامنة العميل مع Firebase:", error);
+        return false;
     } finally {
         isSyncing = false;
     }
 }
 
 async function loadDataFromCloud(force = false) {
-    if (isSyncing) return;
-    if (!force && Date.now() - lastCloudFetchTime < 10000) return;
+    if (isSyncing) return false;
+    if (!force && Date.now() - lastCloudFetchTime < 10000) return true;
 
     lastCloudFetchTime = Date.now();
     try {
         const response = await fetch(`${CUSTOMERS_NODE_URL}?t=${Date.now()}`, { cache: 'no-store' });
+        if (!response.ok) {
+            console.log("فشل جلب البيانات من Firebase:", response.status);
+            return false;
+        }
         const data = await response.json();
 
         if (Array.isArray(data) || (data && typeof data === 'object')) {
@@ -197,8 +215,10 @@ async function loadDataFromCloud(force = false) {
 
         const regIdField = document.getElementById('reg-id');
         if (regIdField) regIdField.value = String(lastId + 1).padStart(5, '0');
+        return true;
     } catch (error) {
         console.log("العمل في وضع الاوفلاين...", error);
+        return false;
     }
 }
 
@@ -211,8 +231,7 @@ function generateUniqueId() {
         candidate++;
         formatted = String(candidate).padStart(5, '0');
     }
-    lastId = candidate;
-    return formatted;
+    return { id: formatted, numeric: candidate };
 }
 
 // --- 2. Navigation ---
@@ -270,7 +289,14 @@ const formRegister = document.getElementById('form-register');
 if (formRegister) {
     formRegister.addEventListener('submit', async function(e) {
         e.preventDefault();
-        await loadDataFromCloud(true);
+        const loaded = await loadDataFromCloud(true);
+        if (!loaded) {
+            alert("تعذر الاتصال بقاعدة البيانات قبل الحفظ. تحقق من الإنترنت أو قواعد Firebase.");
+            return;
+        }
+
+        const prevCustomers = [...customers];
+        const prevLastId = lastId;
 
         const start = new Date();
         const duration = parseInt(document.getElementById('reg-duration').value, 10) || 0;
@@ -281,8 +307,10 @@ if (formRegister) {
         const deliveryChoice = normalizeDeliveryValue((document.getElementById('reg-delivery') || {}).value);
         const branchChoice = (document.getElementById('reg-branch') || {}).value || 'فرع الهيئة';
 
+        const nextIdObj = generateUniqueId();
+
         const newCustomer = {
-            id: generateUniqueId(),
+            id: nextIdObj.id,
             name: document.getElementById('reg-name').value.trim(),
             phone: document.getElementById('reg-phone').value.trim(),
             type: document.getElementById('reg-type').value.trim(),
@@ -306,8 +334,17 @@ if (formRegister) {
             status: 'active'
         };
 
+        lastId = nextIdObj.numeric;
         customers.push(newCustomer);
-        await syncAllToCloud();
+
+        const saved = await syncAllToCloud();
+        if (!saved) {
+            customers = prevCustomers;
+            lastId = prevLastId;
+            saveLocalCache();
+            alert("تعذر حفظ العميل في قاعدة البيانات (تحقق من صلاحيات Firebase أو الاتصال). لم يتم إرسال الواتساب.");
+            return;
+        }
 
         let waPhone = String(newCustomer.phone || '').replace(/\s+/g, '');
         if (waPhone.startsWith('05')) waPhone = '966' + waPhone.substring(1);
@@ -338,7 +375,7 @@ if (formRegister) {
 نتمنى لك يوماً مليئاً بالطاقة والصحة! ✨`;
 
         window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(waMessage)}`, '_blank');
-        alert('تم حفظ العميل! سيتم فتح الواتساب لإرسال التفاصيل.');
+        alert(`تم حفظ العميل #${newCustomer.id} بنجاح! سيتم فتح الواتساب لإرسال التفاصيل.`);
         this.reset();
         nav('consume');
     });
@@ -433,7 +470,7 @@ function searchCustomer(context) {
     resultDiv.innerHTML = html;
 }
 
-function recordConsumption(id) {
+async function recordConsumption(id) {
     const targetId = normalizeIdKey(id);
     const index = customers.findIndex(x => normalizeIdKey(x.id) === targetId);
     if (index === -1) return;
@@ -447,9 +484,13 @@ function recordConsumption(id) {
     c.meals.shrimp = Math.max(0, (c.meals.shrimp || 0) - (parseInt(document.getElementById(`con-sh-${targetId}`).value, 10) || 0));
     c.meals.snacks = Math.max(0, (c.meals.snacks || 0) - (parseInt(document.getElementById(`con-sn-${targetId}`).value, 10) || 0));
 
+    const saved = await syncCustomerAtIndex(index, { meals: c.meals });
+    if (!saved) {
+        alert("تعذر حفظ الاستهلاك في Firebase.");
+        return;
+    }
     alert('تم تسجيل الاستهلاك وخصم الوجبات بنجاح');
     searchCustomer('consume');
-    syncCustomerAtIndex(index, { meals: c.meals });
 }
 
 // --- 5. Renew & Delete ---
@@ -525,7 +566,11 @@ if (formRenew) {
         c.endDate = end.toISOString();
 
         customers[index] = c;
-        await syncAllToCloud();
+        const saved = await syncAllToCloud();
+        if (!saved) {
+            alert("تعذر حفظ التجديد في Firebase.");
+            return;
+        }
 
         let waPhone = String(c.phone || '').replace(/\s+/g, '');
         if (waPhone.startsWith('05')) waPhone = '966' + waPhone.substring(1);
@@ -570,7 +615,11 @@ async function deleteCustomer(id) {
     await loadDataFromCloud(true);
     customers = customers.filter(x => normalizeIdKey(x.id) !== targetId);
     lastId = computeMaxId(customers);
-    await syncAllToCloud();
+    const saved = await syncAllToCloud();
+    if (!saved) {
+        alert("تعذر حذف العميل من Firebase.");
+        return;
+    }
 
     const renewInput = document.getElementById('search-renew');
     if (renewInput && renewInput.value.trim() !== '') searchCustomer('renew');
@@ -640,7 +689,11 @@ function importData() {
             if (data.customers) {
                 customers = normalizeCustomersArray(data.customers);
                 lastId = Math.max(parseInt(data.lastId, 10) || 0, computeMaxId(customers));
-                await syncAllToCloud();
+                const saved = await syncAllToCloud();
+                if (!saved) {
+                    alert("تعذر رفع البيانات المستوردة إلى Firebase.");
+                    return;
+                }
                 alert('تم استيراد البيانات بنجاح!');
                 location.reload();
             }
