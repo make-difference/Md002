@@ -13,6 +13,12 @@ function normalizeIdKey(id) {
     return isNaN(num) ? '' : String(num).padStart(5, '0');
 }
 
+function normalizeDeliveryValue(val) {
+    const s = String(val ?? '').trim().toLowerCase();
+    if (s === 'نعم' || s === 'yes' || s === 'true' || s === '1') return 'نعم';
+    return 'لا';
+}
+
 function pickField(obj, keys, fallback = '') {
     if (!obj || typeof obj !== 'object') return fallback;
     for (const k of keys) {
@@ -89,7 +95,7 @@ function normalizeCustomersArray(rawData) {
             phone: String(pickField(c, ['phone', 'Phone', 'PHONE', 'mobile', 'Mobile', 'الجوال', 'رقم الجوال', 'whatsapp'], '')).trim(),
             type: String(pickField(c, ['type', 'Type', 'نوع الاشتراك', 'النوع', 'plan'], '')).trim(),
             branch: String(pickField(c, ['branch', 'Branch', 'الفرع', 'موقع الاشتراك'], 'فرع الهيئة')).trim(),
-            delivery: String(pickField(c, ['delivery', 'Delivery', 'التوصيل'], 'لا')).trim() === 'نعم' ? 'نعم' : 'لا',
+            delivery: normalizeDeliveryValue(pickField(c, ['delivery', 'Delivery', 'التوصيل'], 'لا')),
             duration: parseInt(pickField(c, ['duration', 'Duration', 'المدة', 'الأيام'], 0), 10) || 0,
             startDate: pickField(c, ['startDate', 'start_date', 'StartDate', 'تاريخ البداية', 'البداية'], new Date().toISOString()),
             endDate: pickField(c, ['endDate', 'end_date', 'EndDate', 'expiryDate', 'تاريخ الانتهاء', 'تاريخ النهاية', 'النهاية'], new Date().toISOString()),
@@ -272,7 +278,7 @@ if (formRegister) {
         end.setDate(end.getDate() + duration);
 
         const breakfastCount = parseInt((document.getElementById('reg-breakfast') || {}).value, 10) || 0;
-        const deliveryChoice = (document.getElementById('reg-delivery') || {}).value === 'نعم' ? 'نعم' : 'لا';
+        const deliveryChoice = normalizeDeliveryValue((document.getElementById('reg-delivery') || {}).value);
         const branchChoice = (document.getElementById('reg-branch') || {}).value || 'فرع الهيئة';
 
         const newCustomer = {
@@ -320,7 +326,7 @@ if (formRegister) {
 - موقع عمل الاشتراك: ${newCustomer.branch}
 - المدة: ${newCustomer.duration} أيام (ينتهي في: ${new Date(newCustomer.endDate).toLocaleDateString('ar-SA')})${deliveryLine}
 
-🍱 *تفاصيل الوجبات والماكروز:*
+🍱 *تفاصيل الاشتراك والوجبات:*
 - الأوزان: (بروتين: ${newCustomer.weights.protein}g | كارب: ${newCustomer.weights.carb}g)
 - الحصص: (فطور: ${newCustomer.meals.breakfast} | دجاج: ${newCustomer.meals.chicken} | لحم: ${newCustomer.meals.beef} | سمك: ${newCustomer.meals.fish} | روبيان: ${newCustomer.meals.shrimp} | سناكس: ${newCustomer.meals.snacks})
 
@@ -381,6 +387,7 @@ function searchCustomer(context) {
         const computedDays = getRemainingDays(c);
         const daysText = computedDays === null ? 'غير محدد' : `${computedDays} يوم`;
         const breakfastVal = c.meals && c.meals.breakfast ? c.meals.breakfast : 0;
+        const deliveryVal = normalizeDeliveryValue(c.delivery);
 
         html += `<div class="card">`;
         if (context === 'renew') {
@@ -396,7 +403,7 @@ function searchCustomer(context) {
                     <label>الجوال:</label>
                     <input type="text" value="${safePhone}" onchange="updateCustomerField('${displayId}', 'phone', this.value)" onkeydown="if(event.key==='Enter'){this.blur();}">
                 </div>
-                <p>الفرع: ${c.branch || 'فرع الهيئة'} | التوصيل: ${c.delivery || 'لا'}</p>
+                <p>الفرع: ${c.branch || 'فرع الهيئة'} | التوصيل: ${deliveryVal}</p>
                 <p>النوع: ${c.type || '-'}</p>
                 <p>الأيام المتبقية: ${daysText}</p>
                 <hr>
@@ -407,7 +414,7 @@ function searchCustomer(context) {
             html += `
                 <h3>${c.name || 'بدون اسم'} (#${displayId})</h3>
                 <p>الجوال: ${c.phone || '-'}</p>
-                <p>الفرع: ${c.branch || 'فرع الهيئة'} | التوصيل: ${c.delivery || 'لا'}</p>
+                <p>الفرع: ${c.branch || 'فرع الهيئة'} | التوصيل: ${deliveryVal}</p>
                 <p>النوع: ${c.type || '-'}</p>
                 <p>الأيام المتبقية: ${daysText}</p>
                 <hr>
@@ -452,8 +459,16 @@ function openRenewForm(id) {
     if (!c) return;
 
     document.getElementById('rnw-id').value = targetId;
-    document.getElementById('rnw-name').value = c.name;
+    document.getElementById('rnw-name').value = c.name || '';
+    const rnwPhone = document.getElementById('rnw-phone');
+    if (rnwPhone) rnwPhone.value = c.phone || '';
     document.getElementById('rnw-type').value = c.type || '';
+
+    const rnwBranch = document.getElementById('rnw-branch');
+    if (rnwBranch) rnwBranch.value = c.branch || 'فرع الهيئة';
+    const rnwDelivery = document.getElementById('rnw-delivery');
+    if (rnwDelivery) rnwDelivery.value = normalizeDeliveryValue(c.delivery);
+
     const rnwBr = document.getElementById('rnw-breakfast');
     if (rnwBr) rnwBr.value = c.meals.breakfast || 0;
     document.getElementById('rnw-chicken').value = c.meals.chicken || 0;
@@ -479,7 +494,19 @@ if (formRenew) {
         const c = customers[index];
         const duration = parseInt(document.getElementById('rnw-duration').value, 10) || 0;
 
-        c.type = document.getElementById('rnw-type').value;
+        const enteredName = document.getElementById('rnw-name').value.trim();
+        const rnwPhone = document.getElementById('rnw-phone');
+        const enteredPhone = rnwPhone ? rnwPhone.value.trim() : '';
+
+        c.name = enteredName || c.name || '';
+        c.phone = enteredPhone || c.phone || '';
+        c.type = document.getElementById('rnw-type').value.trim() || c.type || '';
+
+        const rnwBranch = document.getElementById('rnw-branch');
+        c.branch = (rnwBranch && rnwBranch.value) ? rnwBranch.value : (c.branch || 'فرع الهيئة');
+        const rnwDelivery = document.getElementById('rnw-delivery');
+        c.delivery = rnwDelivery ? normalizeDeliveryValue(rnwDelivery.value) : normalizeDeliveryValue(c.delivery);
+
         c.duration = duration;
         const rnwBr = document.getElementById('rnw-breakfast');
         c.meals.breakfast = rnwBr ? (parseInt(rnwBr.value, 10) || 0) : (c.meals.breakfast || 0);
@@ -497,7 +524,8 @@ if (formRenew) {
         end.setDate(end.getDate() + duration);
         c.endDate = end.toISOString();
 
-        await syncCustomerAtIndex(index);
+        customers[index] = c;
+        await syncAllToCloud();
 
         let waPhone = String(c.phone || '').replace(/\s+/g, '');
         if (waPhone.startsWith('05')) waPhone = '966' + waPhone.substring(1);
@@ -516,7 +544,7 @@ if (formRenew) {
 - موقع عمل الاشتراك: ${c.branch || 'فرع الهيئة'}
 - المدة: ${c.duration} أيام (ينتهي في: ${new Date(c.endDate).toLocaleDateString('ar-SA')})${deliveryLine}
 
-🍱 *تفاصيل الوجبات والماكروز:*
+🍱 *تفاصيل الاشتراك والوجبات:*
 - الأوزان: (بروتين: ${c.weights.protein}g | كارب: ${c.weights.carb}g)
 - الحصص: (فطور: ${c.meals.breakfast || 0} | دجاج: ${c.meals.chicken} | لحم: ${c.meals.beef} | سمك: ${c.meals.fish} | روبيان: ${c.meals.shrimp} | سناكس: ${c.meals.snacks})
 
@@ -576,7 +604,7 @@ function loadTracking(type) {
     content.innerHTML = currentTrackingView.map(c => {
         const displayId = normalizeIdKey(c.id);
         const endObj = parseFlexibleDate(c.endDate);
-        return `<div class="card"><strong>${c.name} (#${displayId})</strong> - ${c.phone} (${c.branch || 'فرع الهيئة'}) <br>ينتهي في: ${endObj ? endObj.toLocaleDateString('ar-SA') : 'غير محدد'}</div>`;
+        return `<div class="card"><strong>${c.name} (#${displayId})</strong> - ${c.phone} (${c.branch || 'فرع الهيئة'} | توصيل: ${normalizeDeliveryValue(c.delivery)}) <br>ينتهي في: ${endObj ? endObj.toLocaleDateString('ar-SA') : 'غير محدد'}</div>`;
     }).join('');
 }
 
@@ -585,7 +613,7 @@ function exportTracking() {
     let csv = 'ID,Name,Phone,Type,Branch,Delivery,End Date\n';
     currentTrackingView.forEach(c => {
         const endObj = parseFlexibleDate(c.endDate);
-        csv += `${normalizeIdKey(c.id)},${c.name},${c.phone},${c.type},${c.branch || ''},${c.delivery || 'لا'},${endObj ? endObj.toLocaleDateString() : ''}\n`;
+        csv += `${normalizeIdKey(c.id)},${c.name},${c.phone},${c.type},${c.branch || ''},${normalizeDeliveryValue(c.delivery)},${endObj ? endObj.toLocaleDateString() : ''}\n`;
     });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
