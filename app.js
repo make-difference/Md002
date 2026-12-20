@@ -1,14 +1,12 @@
 // --- 1. Data Management (Firebase Realtime Database + Local) ---
 const FIREBASE_DB_URL = 'https://md-app1-default-rtdb.firebaseio.com';
 const CUSTOMERS_NODE_URL = `${FIREBASE_DB_URL}/customers.json`;
-const ROOT_DB_URL = `${FIREBASE_DB_URL}/.json`;
 
 const REGISTER_PIN = "2468";
-const AUTO_SYNC_INTERVAL_MS = 20000;
-
 let customers = JSON.parse(localStorage.getItem('mtd_customers')) || [];
 let lastId = parseInt(localStorage.getItem('mtd_last_id')) || 0;
 let isSyncing = false;
+let lastCloudFetchTime = 0;
 
 function normalizeIdKey(id) {
     const num = parseInt(String(id || '').replace(/\D/g, ''), 10);
@@ -27,9 +25,7 @@ function pickField(obj, keys, fallback = '') {
 
 function parseFlexibleDate(value) {
     if (!value) return null;
-    if (value instanceof Date) {
-        return isNaN(value.getTime()) ? null : value;
-    }
+    if (value instanceof Date) return isNaN(value.getTime()) ? null : value;
     const str = String(value).trim();
     if (!str) return null;
 
@@ -38,13 +34,9 @@ function parseFlexibleDate(value) {
 
     const slashMatch = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
     if (slashMatch) {
-        const day = parseInt(slashMatch[1], 10);
-        const month = parseInt(slashMatch[2], 10) - 1;
-        const year = parseInt(slashMatch[3], 10);
-        d = new Date(year, month, day);
+        d = new Date(parseInt(slashMatch[3], 10), parseInt(slashMatch[2], 10) - 1, parseInt(slashMatch[1], 10));
         if (!isNaN(d.getTime())) return d;
     }
-
     return null;
 }
 
@@ -67,10 +59,7 @@ function getRemainingDays(customer) {
     }
 
     if (!endObj) return null;
-
-    const now = new Date();
-    const diffMs = endObj.getTime() - now.getTime();
-    const days = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
+    const days = Math.ceil((endObj.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
     return days > 0 ? days : 0;
 }
 
@@ -79,11 +68,9 @@ function normalizeCustomersArray(rawData) {
     if (Array.isArray(rawData)) {
         list = rawData.filter(item => item && typeof item === 'object');
     } else if (rawData && typeof rawData === 'object') {
-        if (Array.isArray(rawData.customers)) {
-            list = rawData.customers.filter(item => item && typeof item === 'object');
-        } else {
-            list = Object.values(rawData).filter(item => item && typeof item === 'object');
-        }
+        list = Array.isArray(rawData.customers)
+            ? rawData.customers.filter(item => item && typeof item === 'object')
+            : Object.values(rawData).filter(item => item && typeof item === 'object');
     }
 
     const seenIds = new Set();
@@ -92,30 +79,20 @@ function normalizeCustomersArray(rawData) {
     list.forEach((c, index) => {
         const rawId = pickField(c, ['id', 'ID', 'Id', 'رقم العميل', 'الرقم', 'code', 'Code'], index + 1);
         const formattedId = normalizeIdKey(rawId) || String(index + 1).padStart(5, '0');
-
-        const rawName = pickField(c, ['name', 'Name', 'NAME', 'الاسم', 'اسم العميل', 'fullName', 'clientName'], '');
-        const rawPhone = pickField(c, ['phone', 'Phone', 'PHONE', 'mobile', 'Mobile', 'الجوال', 'رقم الجوال', 'whatsapp'], '');
-        const rawType = pickField(c, ['type', 'Type', 'نوع الاشتراك', 'النوع', 'plan'], '');
-        const rawBranch = pickField(c, ['branch', 'Branch', 'الفرع', 'موقع الاشتراك'], 'فرع الهيئة');
-        const rawDelivery = pickField(c, ['delivery', 'Delivery', 'التوصيل'], 'لا');
-        const rawStart = pickField(c, ['startDate', 'start_date', 'StartDate', 'تاريخ البداية', 'البداية'], new Date().toISOString());
-        const rawEnd = pickField(c, ['endDate', 'end_date', 'EndDate', 'expiryDate', 'تاريخ الانتهاء', 'تاريخ النهاية', 'النهاية'], new Date().toISOString());
-        const rawDuration = parseInt(pickField(c, ['duration', 'Duration', 'المدة', 'الأيام'], 0), 10) || 0;
-
         const mealsSource = (c.meals && typeof c.meals === 'object') ? c.meals : c;
         const weightsSource = (c.weights && typeof c.weights === 'object') ? c.weights : c;
 
         const normalizedItem = {
             ...c,
             id: formattedId,
-            name: String(rawName).trim(),
-            phone: String(rawPhone).trim(),
-            type: String(rawType).trim(),
-            branch: String(rawBranch).trim(),
-            delivery: String(rawDelivery).trim() === 'نعم' ? 'نعم' : 'لا',
-            duration: rawDuration,
-            startDate: rawStart,
-            endDate: rawEnd,
+            name: String(pickField(c, ['name', 'Name', 'NAME', 'الاسم', 'اسم العميل', 'fullName', 'clientName'], '')).trim(),
+            phone: String(pickField(c, ['phone', 'Phone', 'PHONE', 'mobile', 'Mobile', 'الجوال', 'رقم الجوال', 'whatsapp'], '')).trim(),
+            type: String(pickField(c, ['type', 'Type', 'نوع الاشتراك', 'النوع', 'plan'], '')).trim(),
+            branch: String(pickField(c, ['branch', 'Branch', 'الفرع', 'موقع الاشتراك'], 'فرع الهيئة')).trim(),
+            delivery: String(pickField(c, ['delivery', 'Delivery', 'التوصيل'], 'لا')).trim() === 'نعم' ? 'نعم' : 'لا',
+            duration: parseInt(pickField(c, ['duration', 'Duration', 'المدة', 'الأيام'], 0), 10) || 0,
+            startDate: pickField(c, ['startDate', 'start_date', 'StartDate', 'تاريخ البداية', 'البداية'], new Date().toISOString()),
+            endDate: pickField(c, ['endDate', 'end_date', 'EndDate', 'expiryDate', 'تاريخ الانتهاء', 'تاريخ النهاية', 'النهاية'], new Date().toISOString()),
             status: c.status || 'active',
             meals: {
                 breakfast: parseInt(pickField(mealsSource, ['breakfast', 'Breakfast', 'فطور', 'الفطور'], 0)) || 0,
@@ -133,12 +110,9 @@ function normalizeCustomersArray(rawData) {
 
         if (seenIds.has(normalizedItem.id)) {
             const existingIdx = cleaned.findIndex(item => item.id === normalizedItem.id);
-            if (existingIdx !== -1) {
-                cleaned[existingIdx] = { ...cleaned[existingIdx], ...normalizedItem };
-            }
+            if (existingIdx !== -1) cleaned[existingIdx] = { ...cleaned[existingIdx], ...normalizedItem };
             return;
         }
-
         seenIds.add(normalizedItem.id);
         cleaned.push(normalizedItem);
     });
@@ -150,9 +124,7 @@ function computeMaxId(list) {
     let maxNum = 0;
     list.forEach(c => {
         const num = parseInt(String(c.id || '').replace(/\D/g, ''), 10);
-        if (!isNaN(num) && num > maxNum) {
-            maxNum = num;
-        }
+        if (!isNaN(num) && num > maxNum) maxNum = num;
     });
     return maxNum;
 }
@@ -166,18 +138,15 @@ async function syncAllToCloud() {
     saveLocalCache();
     isSyncing = true;
     try {
-        const response = await fetch(CUSTOMERS_NODE_URL, {
+        await fetch(CUSTOMERS_NODE_URL, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(customers),
             cache: 'no-store',
             keepalive: true
         });
-        if (!response.ok) {
-            throw new Error(`HTTP ${response.status}`);
-        }
     } catch (error) {
-        console.log("فشلت المزامنة مع Firebase، سيتم المحاولة لاحقاً", error);
+        console.log("فشلت المزامنة مع Firebase", error);
     } finally {
         isSyncing = false;
     }
@@ -186,40 +155,27 @@ async function syncAllToCloud() {
 async function syncCustomerAtIndex(index, partialData = null) {
     saveLocalCache();
     if (index < 0 || !customers[index]) return;
-
-    const payload = partialData || customers[index];
     isSyncing = true;
     try {
-        const response = await fetch(`${FIREBASE_DB_URL}/customers/${index}.json`, {
+        await fetch(`${FIREBASE_DB_URL}/customers/${index}.json`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
+            body: JSON.stringify(partialData || customers[index]),
             cache: 'no-store',
             keepalive: true
         });
-        if (!response.ok) {
-            throw new Error(`HTTP ${response.status}`);
-        }
     } catch (error) {
-        console.log("فشلت مزامنة العميل مع Firebase، سيتم المحاولة لاحقاً", error);
+        console.log("فشلت مزامنة العميل مع Firebase", error);
     } finally {
         isSyncing = false;
     }
 }
 
-function isUserTypingInInputs() {
-    const active = document.activeElement;
-    if (!active) return false;
-    const tag = active.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
-        if (active.id === 'search-consume' || active.id === 'search-renew') return false;
-        return true;
-    }
-    return false;
-}
-
-async function loadDataFromCloud(forceRender = false) {
+async function loadDataFromCloud(force = false) {
     if (isSyncing) return;
+    if (!force && Date.now() - lastCloudFetchTime < 10000) return;
+
+    lastCloudFetchTime = Date.now();
     try {
         const response = await fetch(`${CUSTOMERS_NODE_URL}?t=${Date.now()}`, { cache: 'no-store' });
         const data = await response.json();
@@ -230,28 +186,13 @@ async function loadDataFromCloud(forceRender = false) {
             customers = [];
         }
 
-        const maxExistingId = computeMaxId(customers);
-        lastId = Math.max(parseInt(localStorage.getItem('mtd_last_id'), 10) || 0, maxExistingId);
+        lastId = Math.max(parseInt(localStorage.getItem('mtd_last_id'), 10) || 0, computeMaxId(customers));
         saveLocalCache();
 
         const regIdField = document.getElementById('reg-id');
         if (regIdField) regIdField.value = String(lastId + 1).padStart(5, '0');
-
-        if (!isUserTypingInInputs() || forceRender) {
-            const consumeInput = document.getElementById('search-consume');
-            const consumePage = document.getElementById('page-consume');
-            if (consumeInput && consumeInput.value.trim() !== '' && consumePage && consumePage.style.display !== 'none') {
-                searchCustomer('consume');
-            }
-
-            const renewInput = document.getElementById('search-renew');
-            const renewPage = document.getElementById('page-renew');
-            if (renewInput && renewInput.value.trim() !== '' && renewPage && renewPage.style.display !== 'none') {
-                searchCustomer('renew');
-            }
-        }
     } catch (error) {
-        console.log("العمل في وضع الاوفلاين أو جاري المزامنة...", error);
+        console.log("العمل في وضع الاوفلاين...", error);
     }
 }
 
@@ -264,15 +205,14 @@ function generateUniqueId() {
         candidate++;
         formatted = String(candidate).padStart(5, '0');
     }
-
     lastId = candidate;
     return formatted;
 }
 
-// --- 2. Navigation (التنقل بين الصفحات) ---
+// --- 2. Navigation ---
 function nav(pageId, eventObj = null) {
     if (pageId === 'register') {
-        const enteredPin = prompt("أدخل الرقم السري (2468) لقسم تسجيل الاشتراكات الجديدة:");
+        const enteredPin = prompt("أدخل الرقم السري لقسم تسجيل الاشتراكات الجديدة:");
         if (enteredPin !== REGISTER_PIN) {
             alert("الرقم السري غير صحيح!");
             return;
@@ -300,7 +240,7 @@ function nav(pageId, eventObj = null) {
     }
 
     if (pageId === 'register') {
-        loadDataFromCloud().then(() => {
+        loadDataFromCloud(true).then(() => {
             const regIdField = document.getElementById('reg-id');
             if (regIdField) regIdField.value = String(Math.max(lastId, computeMaxId(customers)) + 1).padStart(5, '0');
         });
@@ -311,12 +251,6 @@ function nav(pageId, eventObj = null) {
 document.addEventListener('DOMContentLoaded', () => {
     nav('consume');
     loadDataFromCloud(true);
-
-    setInterval(() => {
-        if (document.visibilityState === 'visible') {
-            loadDataFromCloud(false);
-        }
-    }, AUTO_SYNC_INTERVAL_MS);
 });
 
 document.addEventListener('visibilitychange', () => {
@@ -325,31 +259,24 @@ document.addEventListener('visibilitychange', () => {
     }
 });
 
-// --- 3. Registration Logic (تسجيل عميل جديد + واتساب) ---
+// --- 3. Registration Logic ---
 const formRegister = document.getElementById('form-register');
 if (formRegister) {
     formRegister.addEventListener('submit', async function(e) {
         e.preventDefault();
-
-        await loadDataFromCloud(false);
+        await loadDataFromCloud(true);
 
         const start = new Date();
         const duration = parseInt(document.getElementById('reg-duration').value, 10) || 0;
         const end = new Date(start);
         end.setDate(end.getDate() + duration);
 
-        const breakfastEl = document.getElementById('reg-breakfast');
-        const deliveryEl = document.getElementById('reg-delivery');
-        const branchEl = document.getElementById('reg-branch');
-
-        const breakfastCount = breakfastEl ? (parseInt(breakfastEl.value, 10) || 0) : 0;
-        const deliveryChoice = deliveryEl && String(deliveryEl.value).trim() === 'نعم' ? 'نعم' : 'لا';
-        const branchChoice = branchEl && String(branchEl.value).trim() ? String(branchEl.value).trim() : 'فرع الهيئة';
-
-        const newId = generateUniqueId();
+        const breakfastCount = parseInt((document.getElementById('reg-breakfast') || {}).value, 10) || 0;
+        const deliveryChoice = (document.getElementById('reg-delivery') || {}).value === 'نعم' ? 'نعم' : 'لا';
+        const branchChoice = (document.getElementById('reg-branch') || {}).value || 'فرع الهيئة';
 
         const newCustomer = {
-            id: newId,
+            id: generateUniqueId(),
             name: document.getElementById('reg-name').value.trim(),
             phone: document.getElementById('reg-phone').value.trim(),
             type: document.getElementById('reg-type').value.trim(),
@@ -377,9 +304,7 @@ if (formRegister) {
         await syncAllToCloud();
 
         let waPhone = String(newCustomer.phone || '').replace(/\s+/g, '');
-        if (waPhone.startsWith('05')) {
-            waPhone = '966' + waPhone.substring(1);
-        }
+        if (waPhone.startsWith('05')) waPhone = '966' + waPhone.substring(1);
 
         const deliveryLine = deliveryChoice === 'نعم'
             ? `\n🚚 *التوصيل:* يرجى التواصل في أسرع وقت مع مسؤول التوصيل عمر وإرسال موقع التوصيل واختيارات الوجبات المراد استلامها على الرقم: *0562116232*`
@@ -406,16 +331,14 @@ if (formRegister) {
 
 نتمنى لك يوماً مليئاً بالطاقة والصحة! ✨`;
 
-        const waUrl = `https://wa.me/${waPhone}?text=${encodeURIComponent(waMessage)}`;
-        window.open(waUrl, '_blank');
-
+        window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(waMessage)}`, '_blank');
         alert('تم حفظ العميل! سيتم فتح الواتساب لإرسال التفاصيل.');
         this.reset();
         nav('consume');
     });
 }
 
-// --- 4. Search and Consume Logic (البحث والاستهلاك) ---
+// --- 4. Search & Consume ---
 function updateCustomerField(id, field, value) {
     const targetId = normalizeIdKey(id);
     const index = customers.findIndex(x => normalizeIdKey(x.id) === targetId);
@@ -433,15 +356,18 @@ function searchCustomer(context) {
     const resultDiv = document.getElementById(`${context}-results`);
     resultDiv.innerHTML = '';
 
+    if (!query) {
+        resultDiv.innerHTML = '<p>اكتب الاسم أو رقم العميل أو الجوال ثم اضغط بحث.</p>';
+        return;
+    }
+
     const found = customers.filter(c => {
         const formattedId = normalizeIdKey(c.id).toLowerCase();
         const rawId = String(parseInt(formattedId, 10) || '').toLowerCase();
-        const name = String(c.name || '').toLowerCase();
-        const phone = String(c.phone || '').toLowerCase();
         return formattedId.includes(query) ||
                (rawId && rawId.includes(query)) ||
-               name.includes(query) ||
-               phone.includes(query);
+               String(c.name || '').toLowerCase().includes(query) ||
+               String(c.phone || '').toLowerCase().includes(query);
     });
 
     if (found.length === 0) {
@@ -449,14 +375,14 @@ function searchCustomer(context) {
         return;
     }
 
+    let html = '';
     found.forEach(c => {
         const displayId = normalizeIdKey(c.id);
         const computedDays = getRemainingDays(c);
         const daysText = computedDays === null ? 'غير محدد' : `${computedDays} يوم`;
         const breakfastVal = c.meals && c.meals.breakfast ? c.meals.breakfast : 0;
 
-        let html = `<div class="card">`;
-
+        html += `<div class="card">`;
         if (context === 'renew') {
             const safeName = String(c.name || '').replace(/"/g, '&quot;');
             const safePhone = String(c.phone || '').replace(/"/g, '&quot;');
@@ -464,15 +390,11 @@ function searchCustomer(context) {
                 <h3>#${displayId}</h3>
                 <div style="margin-bottom:8px;">
                     <label>الاسم:</label>
-                    <input type="text" value="${safeName}"
-                        onchange="updateCustomerField('${displayId}', 'name', this.value)"
-                        onkeydown="if(event.key==='Enter'){this.blur();}">
+                    <input type="text" value="${safeName}" onchange="updateCustomerField('${displayId}', 'name', this.value)" onkeydown="if(event.key==='Enter'){this.blur();}">
                 </div>
                 <div style="margin-bottom:8px;">
                     <label>الجوال:</label>
-                    <input type="text" value="${safePhone}"
-                        onchange="updateCustomerField('${displayId}', 'phone', this.value)"
-                        onkeydown="if(event.key==='Enter'){this.blur();}">
+                    <input type="text" value="${safePhone}" onchange="updateCustomerField('${displayId}', 'phone', this.value)" onkeydown="if(event.key==='Enter'){this.blur();}">
                 </div>
                 <p>الفرع: ${c.branch || 'فرع الهيئة'} | التوصيل: ${c.delivery || 'لا'}</p>
                 <p>النوع: ${c.type || '-'}</p>
@@ -499,16 +421,9 @@ function searchCustomer(context) {
                 </div>
                 <button onclick="recordConsumption('${displayId}')" class="btn-primary" style="margin-top:10px;">💾 تسجيل الاستهلاك</button>
             </div>`;
-        } else {
-            html += `
-                <h3>${c.name || 'بدون اسم'} (#${displayId})</h3>
-                <p>الجوال: ${c.phone || '-'}</p>
-                <p>النوع: ${c.type || '-'}</p>
-                <p>الأيام المتبقية: ${daysText}</p>
-            </div>`;
         }
-        resultDiv.innerHTML += html;
     });
+    resultDiv.innerHTML = html;
 }
 
 function recordConsumption(id) {
@@ -518,10 +433,7 @@ function recordConsumption(id) {
 
     const c = customers[index];
     const brInput = document.getElementById(`con-br-${targetId}`);
-
-    if (brInput) {
-        c.meals.breakfast = Math.max(0, (c.meals.breakfast || 0) - (parseInt(brInput.value, 10) || 0));
-    }
+    if (brInput) c.meals.breakfast = Math.max(0, (c.meals.breakfast || 0) - (parseInt(brInput.value, 10) || 0));
     c.meals.chicken = Math.max(0, (c.meals.chicken || 0) - (parseInt(document.getElementById(`con-ch-${targetId}`).value, 10) || 0));
     c.meals.beef = Math.max(0, (c.meals.beef || 0) - (parseInt(document.getElementById(`con-be-${targetId}`).value, 10) || 0));
     c.meals.fish = Math.max(0, (c.meals.fish || 0) - (parseInt(document.getElementById(`con-fi-${targetId}`).value, 10) || 0));
@@ -533,7 +445,7 @@ function recordConsumption(id) {
     syncCustomerAtIndex(index, { meals: c.meals });
 }
 
-// --- 5. Full Page Renew Logic (صفحة التجديد الكاملة + واتساب) ---
+// --- 5. Renew & Delete ---
 function openRenewForm(id) {
     const targetId = normalizeIdKey(id);
     const c = customers.find(x => normalizeIdKey(x.id) === targetId);
@@ -542,16 +454,13 @@ function openRenewForm(id) {
     document.getElementById('rnw-id').value = targetId;
     document.getElementById('rnw-name').value = c.name;
     document.getElementById('rnw-type').value = c.type || '';
-
     const rnwBr = document.getElementById('rnw-breakfast');
     if (rnwBr) rnwBr.value = c.meals.breakfast || 0;
-
     document.getElementById('rnw-chicken').value = c.meals.chicken || 0;
     document.getElementById('rnw-beef').value = c.meals.beef || 0;
     document.getElementById('rnw-fish').value = c.meals.fish || 0;
     document.getElementById('rnw-shrimp').value = c.meals.shrimp || 0;
     document.getElementById('rnw-snacks').value = c.meals.snacks || 0;
-
     document.getElementById('rnw-protein').value = c.weights ? c.weights.protein : 0;
     document.getElementById('rnw-carb').value = c.weights ? c.weights.carb : 0;
     document.getElementById('rnw-duration').value = c.duration || 0;
@@ -563,7 +472,6 @@ const formRenew = document.getElementById('form-renew');
 if (formRenew) {
     formRenew.addEventListener('submit', async function(e) {
         e.preventDefault();
-
         const targetId = normalizeIdKey(document.getElementById('rnw-id').value);
         const index = customers.findIndex(x => normalizeIdKey(x.id) === targetId);
         if (index === -1) return alert('خطأ: لم يتم العثور على العميل');
@@ -573,7 +481,6 @@ if (formRenew) {
 
         c.type = document.getElementById('rnw-type').value;
         c.duration = duration;
-
         const rnwBr = document.getElementById('rnw-breakfast');
         c.meals.breakfast = rnwBr ? (parseInt(rnwBr.value, 10) || 0) : (c.meals.breakfast || 0);
         c.meals.chicken = parseInt(document.getElementById('rnw-chicken').value, 10) || 0;
@@ -581,7 +488,6 @@ if (formRenew) {
         c.meals.fish = parseInt(document.getElementById('rnw-fish').value, 10) || 0;
         c.meals.shrimp = parseInt(document.getElementById('rnw-shrimp').value, 10) || 0;
         c.meals.snacks = parseInt(document.getElementById('rnw-snacks').value, 10) || 0;
-
         if (!c.weights) c.weights = {};
         c.weights.protein = parseInt(document.getElementById('rnw-protein').value, 10) || 0;
         c.weights.carb = parseInt(document.getElementById('rnw-carb').value, 10) || 0;
@@ -594,9 +500,7 @@ if (formRenew) {
         await syncCustomerAtIndex(index);
 
         let waPhone = String(c.phone || '').replace(/\s+/g, '');
-        if (waPhone.startsWith('05')) {
-            waPhone = '966' + waPhone.substring(1);
-        }
+        if (waPhone.startsWith('05')) waPhone = '966' + waPhone.substring(1);
 
         const deliveryLine = c.delivery === 'نعم'
             ? `\n🚚 *التوصيل:* يرجى التواصل في أسرع وقت مع مسؤول التوصيل عمر وإرسال موقع التوصيل واختيارات الوجبات المراد استلامها على الرقم: *0562116232*`
@@ -623,11 +527,8 @@ if (formRenew) {
 
 نتمنى لك دورة جديدة مليئة بالطاقة والصحة! ✨`;
 
-        const waUrl = `https://wa.me/${waPhone}?text=${encodeURIComponent(waMessage)}`;
-        window.open(waUrl, '_blank');
-
-        alert(`تم تجديد اشتراك العميل ${c.name} بنجاح! سيتم فتح الواتساب لإرسال التفاصيل.`);
-
+        window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(waMessage)}`, '_blank');
+        alert(`تم تجديد اشتراك العميل ${c.name} بنجاح!`);
         nav('renew');
         document.getElementById('search-renew').value = targetId;
         searchCustomer('renew');
@@ -638,36 +539,21 @@ async function deleteCustomer(id) {
     const targetId = normalizeIdKey(id);
     if (!confirm(`هل أنت متأكد من حذف العميل #${targetId}؟`)) return;
 
-    await loadDataFromCloud(false);
+    await loadDataFromCloud(true);
     customers = customers.filter(x => normalizeIdKey(x.id) !== targetId);
     lastId = computeMaxId(customers);
-    saveLocalCache();
-
-    try {
-        await fetch(CUSTOMERS_NODE_URL, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(customers),
-            cache: 'no-store',
-            keepalive: true
-        });
-    } catch (error) {
-        console.log("فشل حذف العميل من Firebase", error);
-    }
+    await syncAllToCloud();
 
     const renewInput = document.getElementById('search-renew');
-    if (renewInput && renewInput.value.trim() !== '') {
-        searchCustomer('renew');
-    }
+    if (renewInput && renewInput.value.trim() !== '') searchCustomer('renew');
     alert('تم حذف العميل نهائياً.');
 }
 
-// --- 6. Tracking Logic (متابعة الاشتراكات) ---
+// --- 6. Tracking ---
 let currentTrackingView = [];
 
 function loadTracking(type) {
     const content = document.getElementById('tracking-content');
-    content.innerHTML = '';
     const now = new Date();
 
     currentTrackingView = customers.filter(c => {
@@ -687,43 +573,32 @@ function loadTracking(type) {
         return;
     }
 
-    currentTrackingView.forEach(c => {
+    content.innerHTML = currentTrackingView.map(c => {
         const displayId = normalizeIdKey(c.id);
         const endObj = parseFlexibleDate(c.endDate);
-        const endText = endObj ? endObj.toLocaleDateString('ar-SA') : 'غير محدد';
-        content.innerHTML += `<div class="card">
-            <strong>${c.name} (#${displayId})</strong> - ${c.phone} (${c.branch || 'فرع الهيئة'}) <br>
-            ينتهي في: ${endText}
-        </div>`;
-    });
+        return `<div class="card"><strong>${c.name} (#${displayId})</strong> - ${c.phone} (${c.branch || 'فرع الهيئة'}) <br>ينتهي في: ${endObj ? endObj.toLocaleDateString('ar-SA') : 'غير محدد'}</div>`;
+    }).join('');
 }
 
 function exportTracking() {
     if (currentTrackingView.length === 0) return alert('لا توجد بيانات لتصديرها');
-
     let csv = 'ID,Name,Phone,Type,Branch,Delivery,End Date\n';
     currentTrackingView.forEach(c => {
-        const displayId = normalizeIdKey(c.id);
         const endObj = parseFlexibleDate(c.endDate);
-        const endText = endObj ? endObj.toLocaleDateString() : '';
-        csv += `${displayId},${c.name},${c.phone},${c.type},${c.branch || ''},${c.delivery || 'لا'},${endText}\n`;
+        csv += `${normalizeIdKey(c.id)},${c.name},${c.phone},${c.type},${c.branch || ''},${c.delivery || 'لا'},${endObj ? endObj.toLocaleDateString() : ''}\n`;
     });
-
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement("a");
-    link.href = URL.createObjectURL(blob);
+    link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
     link.download = "mtd_export.csv";
     link.click();
 }
 
-// --- 7. Backup Logic (استيراد وتصدير) ---
+// --- 7. Backup ---
 function exportAllData() {
-    const dataStr = JSON.stringify({ customers, lastId });
-    const dataUri = 'data:application/json;charset=utf-8,' + encodeURIComponent(dataStr);
-    const linkElement = document.createElement('a');
-    linkElement.setAttribute('href', dataUri);
-    linkElement.setAttribute('download', 'mtd_full_backup.json');
-    linkElement.click();
+    const link = document.createElement('a');
+    link.setAttribute('href', 'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify({ customers, lastId })));
+    link.setAttribute('download', 'mtd_full_backup.json');
+    link.click();
 }
 
 function importData() {
