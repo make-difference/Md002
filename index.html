@@ -14,11 +14,11 @@
             <h2 class="brand" style="direction: ltr;">👋 WELCOME TO<br>MAKE DIFFERENCE</h2>
             
             <ul class="nav-links">
-                <li><button onclick="nav('consume', event)" class="active">🍽️ استهلاك الوجبات</button></li>
-                <li><button onclick="nav('register', event)">📝 تسجيل جديد</button></li>
-                <li><button onclick="nav('renew', event)">🔄 تجديد الاشتراك</button></li>
-                <li><button onclick="nav('tracking', event)">📊 متابعة الاشتراكات</button></li>
-                <li><button onclick="nav('settings', event)">⚙️ إدارة البيانات</button></li>
+                <li><button type="button" onclick="nav('consume', event)" class="active">🍽️ استهلاك الوجبات</button></li>
+                <li><button type="button" onclick="nav('register', event)">📝 تسجيل جديد</button></li>
+                <li><button type="button" onclick="nav('renew', event)">🔄 تجديد الاشتراك</button></li>
+                <li><button type="button" onclick="nav('tracking', event)">📊 متابعة الاشتراكات</button></li>
+                <li><button type="button" onclick="nav('settings', event)">⚙️ إدارة البيانات</button></li>
             </ul>
         </nav>
 
@@ -76,7 +76,7 @@
             <section id="page-renew" class="page" style="display:none;">
                 <h2>بحث وتجديد الاشتراك</h2>
                 <div class="search-box">
-                    <input type="text" id="search-renew" placeholder="ابحث بالاسم، الرقم، أو الكود..." oninput="searchCustomer('renew')">
+                    <input type="text" id="search-renew" placeholder="ابحث بالاسم، الرقم، أو الكود..." onkeydown="if(event.key==='Enter') searchCustomer('renew')">
                     <button type="button" onclick="searchCustomer('renew')" class="btn-secondary">بحث</button>
                 </div>
                 <div id="renew-results"></div>
@@ -119,7 +119,7 @@
             <section id="page-consume" class="page active">
                 <h2>استهلاك الوجبات اليومية</h2>
                 <div class="search-box">
-                    <input type="text" id="search-consume" placeholder="ابحث بالاسم، الرقم، أو الكود..." oninput="searchCustomer('consume')">
+                    <input type="text" id="search-consume" placeholder="ابحث بالاسم، الرقم، أو الكود..." onkeydown="if(event.key==='Enter') searchCustomer('consume')">
                     <button type="button" onclick="searchCustomer('consume')" class="btn-secondary">بحث</button>
                 </div>
                 <div id="consume-results"></div>
