@@ -139,17 +139,26 @@ function saveLocalCache() {
     localStorage.setItem('mtd_last_id', String(lastId));
 }
 
+async function fetchWithTimeout(url, options = {}, timeoutMs = 12000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+        return await fetch(url, { ...options, signal: controller.signal });
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 async function syncAllToCloud() {
     saveLocalCache();
     if (isSyncing) return { ok: false, status: 0, detail: 'جاري الحفظ' };
     isSyncing = true;
     try {
-        const response = await fetch(CUSTOMERS_NODE_URL, {
+        const response = await fetchWithTimeout(CUSTOMERS_NODE_URL, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(customers),
-            cache: 'no-store',
-            keepalive: true
+            cache: 'no-store'
         });
         const errText = response.ok ? '' : await response.text();
         if (!response.ok) {
@@ -157,15 +166,31 @@ async function syncAllToCloud() {
         }
         return { ok: true, status: response.status, detail: '' };
     } catch (error) {
-        return { ok: false, status: 0, detail: error && error.message ? error.message : 'خطأ شبكة' };
+        return { ok: false, status: 0, detail: error && error.name === 'AbortError' ? 'انتهت مهلة الاتصال' : (error && error.message ? error.message : 'Failed to fetch') };
     } finally {
         isSyncing = false;
     }
 }
 
+async function syncCustomerAtIndex(index, customerObj) {
+    saveLocalCache();
+    if (index < 0 || !customerObj) return false;
+    try {
+        const response = await fetchWithTimeout(`${FIREBASE_DB_URL}/customers/${index}.json`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(customerObj),
+            cache: 'no-store'
+        });
+        return response.ok;
+    } catch (error) {
+        return false;
+    }
+}
+
 async function loadInitialDataOnce() {
     try {
-        const response = await fetch(`${CUSTOMERS_NODE_URL}?t=${Date.now()}`, { cache: 'no-store' });
+        const response = await fetchWithTimeout(`${CUSTOMERS_NODE_URL}?t=${Date.now()}`, { cache: 'no-store' });
         if (!response.ok) return;
         const data = await response.json();
 
@@ -247,9 +272,6 @@ if (formRegister) {
     formRegister.addEventListener('submit', async function(e) {
         e.preventDefault();
 
-        const prevCustomers = [...customers];
-        const prevLastId = lastId;
-
         const start = new Date();
         const duration = parseInt(document.getElementById('reg-duration').value, 10) || 0;
         const end = new Date(start);
@@ -288,15 +310,9 @@ if (formRegister) {
 
         lastId = nextIdObj.numeric;
         customers.push(newCustomer);
+        saveLocalCache();
 
         const saved = await syncAllToCloud();
-        if (!saved.ok) {
-            customers = prevCustomers;
-            lastId = prevLastId;
-            saveLocalCache();
-            alert(`تعذر حفظ العميل في Firebase (${saved.status || 'شبكة'}: ${saved.detail}). تم الإبقاء على النسخة المحلية ولم يُرسل الواتساب.`);
-            return;
-        }
 
         let waPhone = String(newCustomer.phone || '').replace(/\s+/g, '');
         if (waPhone.startsWith('05')) waPhone = '966' + waPhone.substring(1);
@@ -327,7 +343,11 @@ if (formRegister) {
 نتمنى لك يوماً مليئاً بالطاقة والصحة! ✨`;
 
         window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(waMessage)}`, '_blank');
-        alert(`تم حفظ العميل #${newCustomer.id} بنجاح!`);
+        if (!saved.ok) {
+            alert(`تم الحفظ محلياً فقط، وتعذرت مزامنة Firebase (${saved.detail}).`);
+        } else {
+            alert(`تم حفظ العميل #${newCustomer.id} بنجاح!`);
+        }
         this.reset();
         nav('consume');
     });
@@ -343,10 +363,8 @@ async function updateCustomerField(id, field, value) {
     if (customers[index][field] === cleanVal) return;
 
     customers[index][field] = cleanVal;
-    const saved = await syncAllToCloud();
-    if (!saved.ok) {
-        alert(`تعذر حفظ التعديل (${saved.status || 'شبكة'}: ${saved.detail}).`);
-    }
+    saveLocalCache();
+    await syncCustomerAtIndex(index, customers[index]);
 }
 
 function searchCustomer(context) {
@@ -439,12 +457,9 @@ async function recordConsumption(id) {
     c.meals.shrimp = Math.max(0, (c.meals.shrimp || 0) - (parseInt(document.getElementById(`con-sh-${targetId}`).value, 10) || 0));
     c.meals.snacks = Math.max(0, (c.meals.snacks || 0) - (parseInt(document.getElementById(`con-sn-${targetId}`).value, 10) || 0));
 
-    const saved = await syncAllToCloud();
-    if (!saved.ok) {
-        alert(`تعذر حفظ الاستهلاك (${saved.status || 'شبكة'}: ${saved.detail}).`);
-        return;
-    }
-    alert('تم تسجيل الاستهلاك وخصم الوجبات بنجاح');
+    saveLocalCache();
+    const ok = await syncCustomerAtIndex(index, c);
+    alert(ok ? 'تم تسجيل الاستهلاك وخصم الوجبات بنجاح' : 'تم الخصم محلياً فقط وتعذرت مزامنة Firebase.');
     searchCustomer('consume');
 }
 
@@ -521,10 +536,12 @@ if (formRenew) {
         c.endDate = end.toISOString();
 
         customers[index] = c;
-        const saved = await syncAllToCloud();
-        if (!saved.ok) {
-            alert(`تعذر حفظ التجديد في Firebase (${saved.status || 'شبكة'}: ${saved.detail}).`);
-            return;
+        saveLocalCache();
+
+        let savedOk = await syncCustomerAtIndex(index, c);
+        if (!savedOk) {
+            const fullSync = await syncAllToCloud();
+            savedOk = fullSync.ok;
         }
 
         let waPhone = String(c.phone || '').replace(/\s+/g, '');
@@ -556,7 +573,7 @@ if (formRenew) {
 نتمنى لك دورة جديدة مليئة بالطاقة والصحة! ✨`;
 
         window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(waMessage)}`, '_blank');
-        alert(`تم تجديد اشتراك العميل ${c.name} بنجاح!`);
+        alert(savedOk ? `تم تجديد اشتراك العميل ${c.name} بنجاح!` : `تم التجديد محلياً فقط وتعذرت مزامنة Firebase (تحقق من الشبكة).`);
         nav('renew');
         document.getElementById('search-renew').value = targetId;
         searchCustomer('renew');
@@ -571,13 +588,13 @@ async function deleteCustomer(id) {
     lastId = computeMaxId(customers);
     const saved = await syncAllToCloud();
     if (!saved.ok) {
-        alert(`تعذر حذف العميل من Firebase (${saved.status || 'شبكة'}: ${saved.detail}).`);
-        return;
+        alert(`تم الحذف محلياً فقط وتعذرت مزامنة Firebase (${saved.detail}).`);
+    } else {
+        alert('تم حذف العميل نهائياً.');
     }
 
     const renewInput = document.getElementById('search-renew');
     if (renewInput && renewInput.value.trim() !== '') searchCustomer('renew');
-    alert('تم حذف العميل نهائياً.');
 }
 
 // --- 6. Tracking ---
@@ -645,7 +662,7 @@ function importData() {
                 lastId = Math.max(parseInt(data.lastId, 10) || 0, computeMaxId(customers));
                 const saved = await syncAllToCloud();
                 if (!saved.ok) {
-                    alert(`تعذر رفع البيانات المستوردة (${saved.status || 'شبكة'}: ${saved.detail}).`);
+                    alert(`تعذر رفع البيانات المستوردة (${saved.detail}).`);
                     return;
                 }
                 alert('تم استيراد البيانات بنجاح!');
