@@ -5,7 +5,7 @@ const CUSTOMERS_NODE_URL = `${FIREBASE_DB_URL}/customers.json`;
 const REGISTER_PIN = "2468";
 let customers = JSON.parse(localStorage.getItem('mtd_customers')) || [];
 let lastId = parseInt(localStorage.getItem('mtd_last_id'), 10) || 0;
-let isSyncing = false;
+let syncQueue = Promise.resolve();
 
 function normalizeIdKey(id) {
     const num = parseInt(String(id || '').replace(/\D/g, ''), 10);
@@ -139,7 +139,7 @@ function saveLocalCache() {
     localStorage.setItem('mtd_last_id', String(lastId));
 }
 
-async function fetchWithTimeout(url, options = {}, timeoutMs = 12000) {
+async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -149,15 +149,12 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 12000) {
     }
 }
 
-async function syncAllToCloud() {
-    saveLocalCache();
-    if (isSyncing) return { ok: false, status: 0, detail: 'جاري الحفظ' };
-    isSyncing = true;
+async function executePutCustomers(snapshot) {
     try {
         const response = await fetchWithTimeout(CUSTOMERS_NODE_URL, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(customers),
+            body: JSON.stringify(snapshot),
             cache: 'no-store'
         });
         const errText = response.ok ? '' : await response.text();
@@ -166,26 +163,41 @@ async function syncAllToCloud() {
         }
         return { ok: true, status: response.status, detail: '' };
     } catch (error) {
-        return { ok: false, status: 0, detail: error && error.name === 'AbortError' ? 'انتهت مهلة الاتصال' : (error && error.message ? error.message : 'Failed to fetch') };
-    } finally {
-        isSyncing = false;
+        return {
+            ok: false,
+            status: 0,
+            detail: error && error.name === 'AbortError' ? 'انتهت مهلة الاتصال' : (error && error.message ? error.message : 'Failed to fetch')
+        };
     }
+}
+
+function syncAllToCloud() {
+    saveLocalCache();
+    const snapshot = JSON.parse(JSON.stringify(customers));
+    syncQueue = syncQueue.then(() => executePutCustomers(snapshot));
+    return syncQueue;
 }
 
 async function syncCustomerAtIndex(index, customerObj) {
     saveLocalCache();
     if (index < 0 || !customerObj) return false;
-    try {
-        const response = await fetchWithTimeout(`${FIREBASE_DB_URL}/customers/${index}.json`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(customerObj),
-            cache: 'no-store'
-        });
-        return response.ok;
-    } catch (error) {
-        return false;
-    }
+    const snapshot = JSON.parse(JSON.stringify(customerObj));
+    let result = { ok: false };
+    syncQueue = syncQueue.then(async () => {
+        try {
+            const response = await fetchWithTimeout(`${FIREBASE_DB_URL}/customers/${index}.json`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(snapshot),
+                cache: 'no-store'
+            });
+            result = { ok: response.ok };
+        } catch (e) {
+            result = { ok: false };
+        }
+    });
+    await syncQueue;
+    return result.ok;
 }
 
 async function loadInitialDataOnce() {
@@ -310,8 +322,6 @@ if (formRegister) {
 
         lastId = nextIdObj.numeric;
         customers.push(newCustomer);
-        saveLocalCache();
-
         const saved = await syncAllToCloud();
 
         let waPhone = String(newCustomer.phone || '').replace(/\s+/g, '');
@@ -344,7 +354,7 @@ if (formRegister) {
 
         window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(waMessage)}`, '_blank');
         if (!saved.ok) {
-            alert(`تم الحفظ محلياً فقط، وتعذرت مزامنة Firebase (${saved.detail}).`);
+            alert(`تم الحفظ محلياً، وسيُعاد المحاولة مع Firebase (${saved.detail}).`);
         } else {
             alert(`تم حفظ العميل #${newCustomer.id} بنجاح!`);
         }
@@ -363,8 +373,8 @@ async function updateCustomerField(id, field, value) {
     if (customers[index][field] === cleanVal) return;
 
     customers[index][field] = cleanVal;
-    saveLocalCache();
-    await syncCustomerAtIndex(index, customers[index]);
+    const ok = await syncCustomerAtIndex(index, customers[index]);
+    if (!ok) await syncAllToCloud();
 }
 
 function searchCustomer(context) {
@@ -457,8 +467,11 @@ async function recordConsumption(id) {
     c.meals.shrimp = Math.max(0, (c.meals.shrimp || 0) - (parseInt(document.getElementById(`con-sh-${targetId}`).value, 10) || 0));
     c.meals.snacks = Math.max(0, (c.meals.snacks || 0) - (parseInt(document.getElementById(`con-sn-${targetId}`).value, 10) || 0));
 
-    saveLocalCache();
-    const ok = await syncCustomerAtIndex(index, c);
+    let ok = await syncCustomerAtIndex(index, c);
+    if (!ok) {
+        const full = await syncAllToCloud();
+        ok = full.ok;
+    }
     alert(ok ? 'تم تسجيل الاستهلاك وخصم الوجبات بنجاح' : 'تم الخصم محلياً فقط وتعذرت مزامنة Firebase.');
     searchCustomer('consume');
 }
@@ -536,7 +549,6 @@ if (formRenew) {
         c.endDate = end.toISOString();
 
         customers[index] = c;
-        saveLocalCache();
 
         let savedOk = await syncCustomerAtIndex(index, c);
         if (!savedOk) {
