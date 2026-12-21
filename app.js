@@ -6,6 +6,7 @@ const REGISTER_PIN = "2468";
 let customers = JSON.parse(localStorage.getItem('mtd_customers')) || [];
 let lastId = parseInt(localStorage.getItem('mtd_last_id'), 10) || 0;
 let syncQueue = Promise.resolve();
+const consumeInFlight = new Set();
 
 function normalizeIdKey(id) {
     const num = parseInt(String(id || '').replace(/\D/g, ''), 10);
@@ -431,6 +432,7 @@ function searchCustomer(context) {
                 <button onclick="deleteCustomer('${displayId}')" class="btn-danger">🗑️ حذف العميل</button>
             </div>`;
         } else if (context === 'consume') {
+            const isBusy = consumeInFlight.has(displayId);
             html += `
                 <h3>${c.name || 'بدون اسم'} (#${displayId})</h3>
                 <p>الجوال: ${c.phone || '-'}</p>
@@ -439,14 +441,14 @@ function searchCustomer(context) {
                 <p>الأيام المتبقية: ${daysText}</p>
                 <hr>
                 <div class="grid-2">
-                    <div>🥐 فطور: ${breakfastVal} <br><input type="number" id="con-br-${displayId}" min="0" value="0"></div>
-                    <div>🍗 دجاج: ${c.meals.chicken} <br><input type="number" id="con-ch-${displayId}" min="0" value="0"></div>
-                    <div>🥩 لحم: ${c.meals.beef} <br><input type="number" id="con-be-${displayId}" min="0" value="0"></div>
-                    <div>🐟 سمك: ${c.meals.fish} <br><input type="number" id="con-fi-${displayId}" min="0" value="0"></div>
-                    <div>🍤 روبيان: ${c.meals.shrimp} <br><input type="number" id="con-sh-${displayId}" min="0" value="0"></div>
-                    <div>🍪 سناكس: ${c.meals.snacks} <br><input type="number" id="con-sn-${displayId}" min="0" value="0"></div>
+                    <div>🥐 فطور: ${breakfastVal} <br><input type="number" id="con-br-${displayId}" min="0" value="0" ${isBusy ? 'disabled' : ''}></div>
+                    <div>🍗 دجاج: ${c.meals.chicken} <br><input type="number" id="con-ch-${displayId}" min="0" value="0" ${isBusy ? 'disabled' : ''}></div>
+                    <div>🥩 لحم: ${c.meals.beef} <br><input type="number" id="con-be-${displayId}" min="0" value="0" ${isBusy ? 'disabled' : ''}></div>
+                    <div>🐟 سمك: ${c.meals.fish} <br><input type="number" id="con-fi-${displayId}" min="0" value="0" ${isBusy ? 'disabled' : ''}></div>
+                    <div>🍤 روبيان: ${c.meals.shrimp} <br><input type="number" id="con-sh-${displayId}" min="0" value="0" ${isBusy ? 'disabled' : ''}></div>
+                    <div>🍪 سناكس: ${c.meals.snacks} <br><input type="number" id="con-sn-${displayId}" min="0" value="0" ${isBusy ? 'disabled' : ''}></div>
                 </div>
-                <button onclick="recordConsumption('${displayId}')" class="btn-primary" style="margin-top:10px;">💾 تسجيل الاستهلاك</button>
+                <button id="btn-consume-${displayId}" onclick="recordConsumption('${displayId}')" class="btn-primary" style="margin-top:10px;" ${isBusy ? 'disabled' : ''}>${isBusy ? '⏳ جاري الحفظ...' : '💾 تسجيل الاستهلاك'}</button>
             </div>`;
         }
     });
@@ -455,25 +457,65 @@ function searchCustomer(context) {
 
 async function recordConsumption(id) {
     const targetId = normalizeIdKey(id);
+    if (consumeInFlight.has(targetId)) return;
+
     const index = customers.findIndex(x => normalizeIdKey(x.id) === targetId);
     if (index === -1) return;
 
-    const c = customers[index];
+    const btn = document.getElementById(`btn-consume-${targetId}`);
     const brInput = document.getElementById(`con-br-${targetId}`);
-    if (brInput) c.meals.breakfast = Math.max(0, (c.meals.breakfast || 0) - (parseInt(brInput.value, 10) || 0));
-    c.meals.chicken = Math.max(0, (c.meals.chicken || 0) - (parseInt(document.getElementById(`con-ch-${targetId}`).value, 10) || 0));
-    c.meals.beef = Math.max(0, (c.meals.beef || 0) - (parseInt(document.getElementById(`con-be-${targetId}`).value, 10) || 0));
-    c.meals.fish = Math.max(0, (c.meals.fish || 0) - (parseInt(document.getElementById(`con-fi-${targetId}`).value, 10) || 0));
-    c.meals.shrimp = Math.max(0, (c.meals.shrimp || 0) - (parseInt(document.getElementById(`con-sh-${targetId}`).value, 10) || 0));
-    c.meals.snacks = Math.max(0, (c.meals.snacks || 0) - (parseInt(document.getElementById(`con-sn-${targetId}`).value, 10) || 0));
+    const chInput = document.getElementById(`con-ch-${targetId}`);
+    const beInput = document.getElementById(`con-be-${targetId}`);
+    const fiInput = document.getElementById(`con-fi-${targetId}`);
+    const shInput = document.getElementById(`con-sh-${targetId}`);
+    const snInput = document.getElementById(`con-sn-${targetId}`);
+
+    const dBr = brInput ? (parseInt(brInput.value, 10) || 0) : 0;
+    const dCh = chInput ? (parseInt(chInput.value, 10) || 0) : 0;
+    const dBe = beInput ? (parseInt(beInput.value, 10) || 0) : 0;
+    const dFi = fiInput ? (parseInt(fiInput.value, 10) || 0) : 0;
+    const dSh = shInput ? (parseInt(shInput.value, 10) || 0) : 0;
+    const dSn = snInput ? (parseInt(snInput.value, 10) || 0) : 0;
+
+    if (dBr + dCh + dBe + dFi + dSh + dSn <= 0) {
+        alert('أدخل كمية واحدة على الأقل للخصم.');
+        return;
+    }
+
+    consumeInFlight.add(targetId);
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = '⏳ جاري الحفظ...';
+    }
+
+    const c = customers[index];
+    const prevMeals = { ...c.meals };
+
+    c.meals.breakfast = Math.max(0, (c.meals.breakfast || 0) - dBr);
+    c.meals.chicken = Math.max(0, (c.meals.chicken || 0) - dCh);
+    c.meals.beef = Math.max(0, (c.meals.beef || 0) - dBe);
+    c.meals.fish = Math.max(0, (c.meals.fish || 0) - dFi);
+    c.meals.shrimp = Math.max(0, (c.meals.shrimp || 0) - dSh);
+    c.meals.snacks = Math.max(0, (c.meals.snacks || 0) - dSn);
+
+    saveLocalCache();
+    searchCustomer('consume');
 
     let ok = await syncCustomerAtIndex(index, c);
     if (!ok) {
         const full = await syncAllToCloud();
         ok = full.ok;
     }
-    alert(ok ? 'تم تسجيل الاستهلاك وخصم الوجبات بنجاح' : 'تم الخصم محلياً فقط وتعذرت مزامنة Firebase.');
-    searchCustomer('consume');
+
+    consumeInFlight.delete(targetId);
+    if (!ok) {
+        c.meals = prevMeals;
+        saveLocalCache();
+        alert('تعذرت مزامنة الخصم مع Firebase، تم إرجاع الرصيد المحلي.');
+        searchCustomer('consume');
+    } else {
+        searchCustomer('consume');
+    }
 }
 
 // --- 5. Renew & Delete ---
